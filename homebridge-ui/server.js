@@ -1,6 +1,6 @@
 let RequestErrorClass
 
-const SUPPORTED_DEVICE_TYPES = new Set(['light', 'outlet', 'openCloseSensor'])
+const SUPPORTED_DEVICE_TYPES = new Set(['light', 'outlet', 'openCloseSensor', 'blinds', 'motionSensor', 'waterSensor', 'environmentSensor'])
 
 function requestError(message, status = 400) {
   if (RequestErrorClass) return new RequestErrorClass(message, { status })

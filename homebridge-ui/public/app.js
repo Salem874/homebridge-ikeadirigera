@@ -12,6 +12,10 @@
     light: 'Light Bulb',
     outlet: 'Outlet',
     openCloseSensor: 'Contact Sensor',
+    blinds: 'Blinds',
+    motionSensor: 'Motion Sensor',
+    waterSensor: 'Leak Sensor',
+    environmentSensor: 'Environment Sensor',
   }
 
   const app = document.getElementById('app')
@@ -492,7 +496,14 @@
 
   function removeHub(index) {
     state.platformConfig.hubs.splice(Number(index), 1)
-    delete state.devicesByHub[index]
+    const removedIndex = Number(index)
+    const shifted = {}
+    Object.keys(state.devicesByHub).forEach((key) => {
+      const k = Number(key)
+      if (k < removedIndex) shifted[k] = state.devicesByHub[key]
+      else if (k > removedIndex) shifted[k - 1] = state.devicesByHub[key]
+    })
+    state.devicesByHub = shifted
     closeModal()
     scheduleUpdate()
     render()
@@ -545,13 +556,16 @@
 
   function mergeDiscoveredDevices(hub, devices) {
     hub.devices = hub.devices || {}
+    // devices the user hasn't decided on yet keep their previous behaviour: exposed unless the hub was already in
+    // "only expose selected devices" mode.
+    const defaultExpose = !hub.exposeConfiguredDevicesOnly
     hub.exposeConfiguredDevicesOnly = true
 
     devices.forEach((device) => {
       const existing = normalizeDeviceConfig(hub.devices[device.id])
       hub.devices[device.id] = {
         ...existing,
-        expose: typeof existing.expose === 'boolean' ? existing.expose : false,
+        expose: typeof existing.expose === 'boolean' ? existing.expose : defaultExpose,
         name: device.name,
         type: device.type,
         roomName: device.roomName,

@@ -1,12 +1,10 @@
-import os from 'os';
 import EventEmitter from 'events';
 import { Logger } from 'homebridge';
 import { createDirigeraClient, Device } from 'dirigera';
 import { Availability } from './Availability.js';
 import { clearTimeout } from 'timers';
 import { ContextLogger, ILogger } from './Logger.js';
-import { isNil, wait } from './common.js';
-import { calculateCodeChallenge, CODE_CHALLENGE_METHOD, generateCodeVerifier } from './auth.js';
+import { isNil } from './common.js';
 
 type DirigeraClient = Awaited<ReturnType<typeof createDirigeraClient>>;
 
@@ -19,77 +17,19 @@ export class DirigeraHub {
         if (isNil(gatewayIP)) {
             throw new Error('Invalid hub configuration. Missing [host] setting');
         }
-        logger.debug(`authenticating host [${config.host}], name [${config.name}]`);
-        const accessToken = config.token ?? await DirigeraHub.authenticate(config.host, config.name, logger);
-        logger.debug('access token resolved');
+        if (isNil(config.token) || config.token === '') {
+            throw new Error('No access token configured. Pair this hub using the plugin settings in the Homebridge UI (Press the Action Button when prompted).');
+        }
+        const accessToken = config.token;
         const client = await createDirigeraClient({
             gatewayIP: config.host,
             accessToken
         });
-        config.token = accessToken;
         const info = await client.hub.status();
         logger.debug(`hub info [${JSON.stringify(info)}]`);
         const hub = new DirigeraHub(config, info, client, logger);
         await hub.start();
         return hub;
-    }
-
-    private static async authenticate(ip: string, name: string | undefined,  logger: Logger, attempt = 1): Promise<string> {
-
-        const hubDesc = name ? `${name} (${ip})` : ip;
-
-        const codeVerifier = generateCodeVerifier();
-        const codeChallenge = calculateCodeChallenge(codeVerifier);
-
-        const got = (await import('got')).default;
-        const { code } = await got.get(`https://${ip}:8443/v1/oauth/authorize`, {
-            https: {
-                rejectUnauthorized: false
-            },
-            searchParams: {
-                audience: 'homesmart.local',
-                response_type: 'code',
-                code_challenge: codeChallenge,
-                code_challenge_method: CODE_CHALLENGE_METHOD,
-            }
-        }).json<{ code: string }>();
-
-        logger.info(`\nPress the Action Button on the bottom of your Dirigera Hub [${hubDesc}]\n`);
-        let accessToken;
-        while (!accessToken) {
-            try {
-                await wait(5000);
-                logger.debug(`authentication attempt ${attempt}`);
-                accessToken = (await got.post(`https://${ip}:8443/v1/oauth/token`, {
-                    https: {
-                        rejectUnauthorized: false
-                    },
-                    form: {
-                        code,
-                        name: os.hostname(),
-                        grant_type: 'authorization_code',
-                        code_verifier: codeVerifier,
-                    }
-                }).json<{ access_token: string }>()).access_token;
-
-                logger.info(`Authentication token resolved for Dirigera Hub [${hubDesc}]. Use the Homebridge custom UI to save the token to the plugin config.`);
-
-            } catch (error) {
-                const statusCode = (<any>error).response?.statusCode;
-                if (statusCode === 403) {
-                    if (attempt % 3 === 0) {
-                        logger.info(`\nStill waiting for that Action Button [${hubDesc}]...\n`);
-                    }
-                    attempt++;
-                    if (attempt === 12) {
-                        throw new Error(`Could not authenticate to hub [${hubDesc}]. Action button wasn't pressed.`);
-                    }
-                } else {
-                    return DirigeraHub.authenticate(ip, name, logger, attempt + 1);
-                }
-            }
-        }
-        return accessToken;
     }
 
     readonly name: string;
@@ -101,6 +41,7 @@ export class DirigeraHub {
     private readonly emitter = new EventEmitter();
     private readonly availability = new Availability();
     private heartbeatTimeout: any;
+    private closed = false;
 
 
     private constructor(config: DirigeraHub.Config, info: DirigeraHub.Info, client: DirigeraClient, logger: Logger) {
@@ -169,6 +110,7 @@ export class DirigeraHub {
 
     async close() {
         this.logger.info(`[hub][${this.name}] closing...`);
+        this.closed = true;
         clearTimeout(this.heartbeatTimeout);
         this.client.stopListeningForUpdates();
         this.emitter.removeAllListeners();
@@ -187,21 +129,11 @@ export class DirigeraHub {
         return type ? devices.filter(device => device.type === type) : devices;
     }
 
-    async identifyDevice(id: string, period: number = 5): Promise<void> {
-        const got = (await import('got')).default;
-        const resp = await got.put(`https://${this.config.host}:8443/v1/devices/${id}/identify`, {
-            headers: {
-                'Authorization': `Bearer ${this.config.token}`,
-                'Accept': 'application/json',
-                'Content-Type': 'application/json'
-            },
-            json: { period },
-            https: {
-                rejectUnauthorized: false
-            }
-        });
-        if (resp.statusCode !== 202) {
-            this.logger.error(`Failed to identify device [${id}]. ${resp.statusMessage}`);
+    async identifyDevice(id: string): Promise<void> {
+        try {
+            await this.client.devices.startIdentifying({ id });
+        } catch (error) {
+            this.logger.error(`Failed to identify device [${id}]. ${error}`);
         }
     }
 
@@ -234,6 +166,9 @@ export class DirigeraHub {
     }
 
     private resetHeartbeat() {
+        if (this.closed) {
+            return;
+        }
         clearTimeout(this.heartbeatTimeout);
         this.heartbeatTimeout = setTimeout(() => this.heartbeat(), HEARTBEAT_TIMEOUT);
     }

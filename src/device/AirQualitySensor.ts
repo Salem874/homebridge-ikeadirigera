@@ -1,7 +1,7 @@
 import { Device } from 'dirigera';
-import { EnvironmentSensorAttributes } from 'dirigera/dist/src/types/device/EnvironmentSensor.js';
+import { EnvironmentSensorAttributes } from '../dirigera.js';
 import { PlatformAccessory, Service } from 'homebridge';
-import { isNumber, runAsync } from '../common.js';
+import { isNumber } from '../common.js';
 import { DirigeraHub } from '../DirigeraHub.js';
 import { DirigeraPlatform } from '../DirigeraPlatform.js';
 import { DirigeraDevice } from './DirigeraDevice.js';
@@ -25,15 +25,7 @@ export class AirQualitySensor extends DirigeraDevice<EnvironmentSensorAttributes
 
         if (isNumber(pm25)) {
             this.service.getCharacteristic(platform.Characteristic.PM2_5Density)
-                .setValue(pm25)
-                .onSet(async (value) => {
-                    const currentPM25 = value as number;
-                    this.device.attributes.currentPM25 = currentPM25;
-                    runAsync(() => {
-                        this.service.getCharacteristic(platform.Characteristic.AirQuality)
-                            .setValue(pm25ToQuality(currentPM25));
-                    });
-                });
+                .setValue(pm25);
         }
 
         if (isNumber(device.attributes.vocIndex)) {

@@ -7,12 +7,12 @@ import {
     PlatformConfig,
     Service
 } from 'homebridge';
-import { PLATFORM_NAME, PLUGIN_NAME, PLUGIN_VERSION } from './settings';
+import { PLATFORM_NAME, PLUGIN_NAME, PLUGIN_VERSION } from './settings.js';
 import { DirigeraHub } from './DirigeraHub.js';
 import { Devices } from './device/index.js';
 import { asyncForEach, cleanArrayAsync, cleanMapAsync, isBoolean, isString, isUndefined, spliceFirstMatch } from './common.js';
 import { DirigeraDevice } from './device/DirigeraDevice.js';
-import { CommonDeviceAttributes } from 'dirigera/dist/src/types/device/Device.js';
+import { CommonDeviceAttributes } from './dirigera.js';
 import { Device } from 'dirigera';
 
 /**
@@ -31,6 +31,9 @@ export class DirigeraPlatform implements DynamicPlatformPlugin {
     public readonly api: API;
 
     private readonly hubs: { [id: string]: DirigeraHub } = {};
+    private pendingHubs = 0;
+    private shuttingDown = false;
+    private readonly retryTimers = new Set<ReturnType<typeof setTimeout>>();
 
     private readonly devices: { [hubId: string]: DirigeraDevice<CommonDeviceAttributes>[] } = {};
 
@@ -48,8 +51,13 @@ export class DirigeraPlatform implements DynamicPlatformPlugin {
         // Dynamic Platform plugins should only register new accessories after this event was fired,
         // in order to ensure they weren't added to homebridge already. This event can also be used
         // to start discovery of new accessories.
-        this.api.on('didFinishLaunching', () => this.init());
+        this.api.on('didFinishLaunching', () => {
+            this.init().catch(error => this.log.error(`Failed to initialize platform. ${error}`));
+        });
         this.api.on('shutdown', async () => {
+            this.shuttingDown = true;
+            this.retryTimers.forEach(timer => clearTimeout(timer));
+            this.retryTimers.clear();
             await cleanMapAsync(this.hubs, async (id, hub) => {
                 await hub?.close();
             });
@@ -78,77 +86,88 @@ export class DirigeraPlatform implements DynamicPlatformPlugin {
      * accordingly.
      */
     private async init() {
-
         const hubConfigs = this.config.hubs as DirigeraHub.Config[] || [];
-        for (const hubConfig of hubConfigs) {
-            try {
-                const hub = await DirigeraHub.create(hubConfig, this.log);
-                this.log.info(`hub [${hubConfig.host}][${hub.name}] connected`);
-                this.hubs[hub.id] = hub;
-                this.devices[hub.id] = [];
-            } catch (error) {
-                this.log.error(`Failed to connect to Dirigera Hub [${hubConfig.host}]. ${error}`);
-            }
-        }
+        this.pendingHubs = hubConfigs.length;
+        await Promise.all(hubConfigs.map(hubConfig => this.connectHub(hubConfig)));
+        this.log.info(`initialized`);
+    }
 
-        // first, let's clean up the cached accessories that are no long available
+    /**
+     * Connects to a hub. When the hub can't be reached, cached accessories are kept (so HomeKit rooms, scenes and
+     * automations survive) and the connection is retried with backoff.
+     */
+    private async connectHub(hubConfig: DirigeraHub.Config, attempt = 1) {
+        if (this.shuttingDown) {
+            return;
+        }
+        try {
+            const hub = await DirigeraHub.create(hubConfig, this.log);
+            this.log.info(`hub [${hubConfig.host}][${hub.name}] connected`);
+            this.hubs[hub.id] = hub;
+            this.devices[hub.id] = [];
+            this.pendingHubs--;
+            await this.setupHub(hub);
+            if (this.pendingHubs === 0) {
+                await this.removeOrphanedAccessories();
+            }
+        } catch (error) {
+            const delay = Math.min(30_000 * attempt, 5 * 60_000);
+            this.log.error(`Failed to connect to Dirigera Hub [${hubConfig.host}]. ${error}. Retrying in ${Math.round(delay / 1000)}s`);
+            const timer = setTimeout(() => {
+                this.retryTimers.delete(timer);
+                this.connectHub(hubConfig, attempt + 1).catch(e => this.log.error(`Unexpected error connecting to hub [${hubConfig.host}]. ${e}`));
+            }, delay);
+            this.retryTimers.add(timer);
+        }
+    }
+
+    /**
+     * Reconciles cached accessories belonging to the given hub with the devices the hub reports, registers new devices
+     * and wires up hub events. Cached accessories are only removed when the device list was fetched successfully.
+     */
+    private async setupHub(hub: DirigeraHub) {
+        const devices = await hub.listDevices();
+
         const removeAccessories: Array<{ accessory: PlatformAccessory, reason: string }> = [];
         for (let i = 0; i < this.accessories.length; i++) {
             const accessory = this.accessories[i];
-            const hub = this.hubs[accessory.context.hubId];
-            if (!hub) {
-                this.accessories.splice(i--, 1);
-                removeAccessories.push({ accessory, reason: 'Dirigera hub no longer available' });
-            } else {
-                const device = hub && await hub.getDevice(accessory.context.deviceId);
-                if (!device) {
-                    this.accessories.splice(i--, 1);
-                    removeAccessories.push({ accessory, reason: 'Device no longer available' });
-                } else if (!this.shouldExposeDevice(hub, device)) {
-                    this.accessories.splice(i--, 1);
-                    removeAccessories.push({ accessory, reason: 'Device excluded by configuration' });
-                } else if (!accessory.context.pluginVersion) {
-                    // from 0.2.0 the accessory UUID has changed to be based on the device id.
-                    // from 0.2.2 the plugin version is stored in the accessory context.
-                    //
-                    // the UUID of the accessory is deprecated as it's now based on the device id instead of the type & serial number
-                    // we'll need to unregister the accessory such that it'll then be added again under the correct UUID.
-                    this.accessories.splice(i--, 1);
-                    removeAccessories.push({ accessory, reason: 'Deprecated accessory UUID' });
-                } else {
-                    //
-                    // Here we have a chance to check the plugin version associated with the accessory and compare it with
-                    // and compare it to the current version of the plugin, and based on that decide whether we need to
-                    // unregister the accessory (so it'll be re-registered again)
-                    //
-                }
+            if (accessory.context.hubId !== hub.id) {
+                continue;
+            }
+            const device = devices.find(device => device.id === accessory.context.deviceId);
+            if (!device) {
+                removeAccessories.push({ accessory, reason: 'Device no longer available' });
+            } else if (isUndefined(Devices[device.deviceType])) {
+                removeAccessories.push({ accessory, reason: 'Device type no longer supported' });
+            } else if (!this.shouldExposeDevice(hub, device)) {
+                removeAccessories.push({ accessory, reason: 'Device excluded by configuration' });
+            } else if (!accessory.context.pluginVersion) {
+                // from 0.2.0 the accessory UUID is based on the device id (from 0.2.2 the plugin version is stored in the
+                // accessory context). Re-register under the correct UUID.
+                removeAccessories.push({ accessory, reason: 'Deprecated accessory UUID' });
             }
         }
-
         for (const { accessory, reason } of removeAccessories) {
-            this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME,[ accessory ]);
-            this.log.info(`Unregistering cached accessory [${accessory.displayName}] from hub [${accessory.context.hubName}] - ${reason}`);
+            this.removeCachedAccessory(accessory, reason);
         }
 
-        for (const hubId in this.hubs) {
-            const hub = this.hubs[hubId];
+        for (const device of devices) {
+            await this.registerDevice(hub, device);
+        }
 
-            const devices = await hub.listDevices();
-            // console.log(`devices [${JSON.stringify(devices)}]`);
-            for (const device of devices) {
-                await this.registerDevice(hub, device);
+        hub.on('availability', availability => {
+            if (!availability.available) {
+                this.log.warn(`[${hub.name}] hub unavailable${availability.error ? ` - ${availability.error}` : ''}`);
+                this.devices[hub.id].forEach(device => device.available = false);
+                return;
             }
+            this.log.info(`[${hub.name}] hub available`);
+            this.refreshDevices(hub).catch(error => this.log.error(`[${hub.name}] failed to refresh devices. ${error}`));
+        });
 
-            hub.on('availability', async availability => {
-                if (!availability.available) {
-                    this.devices[hubId].forEach(device => device.available = false);
-                    return;
-                }
-                return this.refreshDevices(hub);
-            });
-
-            hub.on('deviceStateChanged', change => {
-                const device = this.devices[hubId].find(device => device.id === change.id);
+        hub.on('deviceStateChanged', change => {
+            try {
+                const device = this.devices[hub.id].find(device => device.id === change.id);
                 if (device) {
                     this.log.debug(`hub [${hub.name}] device [${device.device.attributes.customName}] state changed [${JSON.stringify(change)}]`);
                     if (isBoolean(change.isReachable)) {
@@ -158,18 +177,35 @@ export class DirigeraPlatform implements DynamicPlatformPlugin {
                         device.update(change.attributes);
                     }
                 }
-            });
+            } catch (error) {
+                this.log.error(`[${hub.name}] failed to handle state change for device [${change.id}]. ${error}`);
+            }
+        });
 
-            hub.on('deviceAdded', device => {
-                this.registerDevice(hub, device);
-            });
+        hub.on('deviceAdded', device => {
+            this.registerDevice(hub, device).catch(error => this.log.error(`[${hub.name}] failed to register device [${device.id}]. ${error}`));
+        });
 
-            hub.on('deviceRemoved', event => {
-                this.unregisterDevice(hub, event.deviceId);
-            });
+        hub.on('deviceRemoved', event => {
+            this.unregisterDevice(hub, event.deviceId).catch(error => this.log.error(`[${hub.name}] failed to unregister device [${event.deviceId}]. ${error}`));
+        });
+    }
+
+    /**
+     * Once every configured hub is connected, cached accessories that belong to a hub that's no longer configured are removed.
+     */
+    private async removeOrphanedAccessories() {
+        for (const accessory of [...this.accessories]) {
+            if (!this.hubs[accessory.context.hubId]) {
+                this.removeCachedAccessory(accessory, 'Dirigera hub no longer available');
+            }
         }
+    }
 
-        this.log.info(`initialized`);
+    private removeCachedAccessory(accessory: PlatformAccessory, reason: string) {
+        spliceFirstMatch(this.accessories, cached => cached.UUID === accessory.UUID);
+        this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [ accessory ]);
+        this.log.info(`Unregistering cached accessory [${accessory.displayName}] from hub [${accessory.context.hubName}] - ${reason}`);
     }
 
     /**
@@ -183,7 +219,7 @@ export class DirigeraPlatform implements DynamicPlatformPlugin {
     private async refreshDevices(hub: DirigeraHub) {
         const freshDevices = await hub.listDevices();
         const knownDevices = this.devices[hub.id];
-        await asyncForEach(knownDevices, async knownDevice => {
+        await asyncForEach([...knownDevices], async knownDevice => {
             const freshDevice = freshDevices.find(freshDevice => freshDevice.id === knownDevice.id);
             if (freshDevice && this.shouldExposeDevice(hub, freshDevice)) {
                 // the known device still exists in the hub... we'll just update its attributes
@@ -195,7 +231,7 @@ export class DirigeraPlatform implements DynamicPlatformPlugin {
             }
         });
         await asyncForEach(freshDevices, async device => {
-            if (this.shouldExposeDevice(hub, device) && !knownDevices.find(knownDevice => knownDevice.id === device.id)) {
+            if (!isUndefined(Devices[device.deviceType]) && this.shouldExposeDevice(hub, device) && !knownDevices.find(knownDevice => knownDevice.id === device.id)) {
                 await this.registerDevice(hub, device);
             }
         });
@@ -203,6 +239,10 @@ export class DirigeraPlatform implements DynamicPlatformPlugin {
 
     private async registerDevice(hub: DirigeraHub, device: Device) {
         if (isUndefined(Devices[device.deviceType])) {
+            return;
+        }
+
+        if (this.devices[hub.id]?.some(known => known.id === device.id)) {
             return;
         }
 
@@ -236,21 +276,23 @@ export class DirigeraPlatform implements DynamicPlatformPlugin {
             this.log.info(`[${hub.name}] found [${device.deviceType}] device [${accessory.displayName}]`);
         }
 
-        accessory.on('identify', async () => {
+        accessory.removeAllListeners('identify');
+        accessory.on('identify', () => {
             this.log.debug(`Identifying [${hub.name}][${device.id}]`);
-            await hub.identifyDevice(device.id);
+            hub.identifyDevice(device.id).catch(error => this.log.error(`[${hub.name}] failed to identify [${device.id}]. ${error}`));
         });
 
         accessory.getService(this.Service.AccessoryInformation)!
             .setCharacteristic(this.Characteristic.Name, accessory.displayName)
-            .setCharacteristic(this.Characteristic.Manufacturer, device.attributes.manufacturer)
-            .setCharacteristic(this.Characteristic.Model, device.attributes.model)
-            .setCharacteristic(this.Characteristic.FirmwareRevision, device.attributes.firmwareVersion)
-            .setCharacteristic(this.Characteristic.SerialNumber, device.attributes.serialNumber)
+            .setCharacteristic(this.Characteristic.Manufacturer, device.attributes.manufacturer || 'IKEA')
+            .setCharacteristic(this.Characteristic.Model, device.attributes.model || device.deviceType)
+            .setCharacteristic(this.Characteristic.FirmwareRevision, device.attributes.firmwareVersion || '0')
+            .setCharacteristic(this.Characteristic.SerialNumber, device.attributes.serialNumber || device.id)
             .setCharacteristic(this.Characteristic.AppMatchingIdentifier, device.id);
 
 
-        this.devices[hub.id].push(await Devices[device.deviceType]!.create(this, hub, accessory, device));
+        const created = await Devices[device.deviceType]!.create(this, hub, accessory, device);
+        this.devices[hub.id].push(created);
     }
 
     private async unregisterDevice(hub: DirigeraHub, deviceOrId: string | DirigeraDevice) {

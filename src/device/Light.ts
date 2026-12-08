@@ -1,7 +1,7 @@
 import { DirigeraHub } from '../DirigeraHub.js';
-import { PlatformAccessory } from 'homebridge';
+import { PlatformAccessory, Service } from 'homebridge';
 import { Device } from 'dirigera';
-import { LightAttributes } from 'dirigera/dist/src/types/device/Light.js';
+import { LightAttributes } from '../dirigera.js';
 import { DirigeraPlatform } from '../DirigeraPlatform.js';
 import { isBoolean, isNumber } from '../common.js';
 import { DirigeraDevice } from './DirigeraDevice.js';
@@ -12,8 +12,10 @@ export class Light extends DirigeraDevice<LightAttributes> {
     static readonly create = async (platform: DirigeraPlatform, hub: DirigeraHub, accessory: PlatformAccessory, device: Device): Promise<DirigeraDevice> => {
         const asSwitch = hub.config.devices?.[device.id]?.asSwitch ?? false;
         if (asSwitch) {
+            removeServices(accessory, platform.Service.Lightbulb);
             return Switch.create(platform, hub, accessory, device);
         }
+        removeServices(accessory, platform.Service.Switch);
         return new Light(platform, hub, accessory, device);
     }
 
@@ -55,7 +57,15 @@ export class Light extends DirigeraDevice<LightAttributes> {
                 })
                 .onSet(async (value, context) => {
                     this.assertAvailable();
-                    const lightLevel = clamp(value as number, 0, 100);
+                    if (value === 0) {
+                        // DIRIGERA only accepts 1-100; brightness 0 means "off"
+                        this.device.attributes.isOn = false;
+                        if (!context?.fromDirigera) {
+                            await hub.setDeviceAttributes(device.id, { isOn: false } as LightAttributes);
+                        }
+                        return;
+                    }
+                    const lightLevel = clamp(value as number, 1, 100);
                     this.device.attributes.lightLevel = lightLevel;
                     if (!context?.fromDirigera) {
                         await hub.setDeviceAttributes(device.id, { lightLevel } as LightAttributes);
@@ -266,11 +276,11 @@ export class Light extends DirigeraDevice<LightAttributes> {
         const color = converter(mired);
         const hue = color.h ?? color.hue;
         const saturation = color.s ?? color.saturation;
-        if (isNumber(hue)) {
+        if (isNumber(hue) && this.service.testCharacteristic(this.platform.Characteristic.Hue)) {
             this.service.getCharacteristic(this.platform.Characteristic.Hue)
                 .updateValue(hue, { fromDirigera: true });
         }
-        if (isNumber(saturation)) {
+        if (isNumber(saturation) && this.service.testCharacteristic(this.platform.Characteristic.Saturation)) {
             this.service.getCharacteristic(this.platform.Characteristic.Saturation)
                 .updateValue(saturation, { fromDirigera: true });
         }
@@ -310,4 +320,11 @@ function saturationToHomeKit(saturation: number) {
 
 function saturationFromHomeKit(saturation: number) {
     return clamp(saturation, 0, 100) / 100;
+}
+
+function removeServices(accessory: PlatformAccessory, type: typeof Service.Lightbulb | typeof Service.Switch | typeof Service.Outlet) {
+    const service = accessory.getService(type);
+    if (service) {
+        accessory.removeService(service);
+    }
 }

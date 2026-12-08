@@ -1,46 +1,15 @@
-import { Device } from 'dirigera';
-import {
-    CommonDeviceAttributes,
-    IdentifiableDeviceAttributes,
-    JoinableDeviceAttributes, type OtaUpdatableDeviceAttributes
-} from 'dirigera/src/types/device/Device.js';
-import { MotionSensorAttributes as LegacyMotionSensorAttributes } from 'dirigera/src/types/device/MotionSensor.js';
+import type { Device, Light, Blinds, OpenCloseSensor, Outlet, EnvironmentSensor, WaterSensor, MotionSensor } from 'dirigera';
 
-import type { Room } from 'dirigera/src/types/Room.js';
-
-export type XDevice = Omit<Device, 'deviceType' | 'attributes'> & {
-    deviceType: Device['deviceType'] | 'waterSensor',
-    attributes: Device['attributes'] & Partial<WaterSensorAttributes> & Partial<XMotionSensorAttributes>
-}
-
-export interface WaterSensor extends XDevice {
-    type: 'sensor'
-    deviceType: 'waterSensor'
-    attributes: WaterSensorAttributes,
-    room: Room
-    isHidden: boolean
-}
-
-export interface WaterSensorAttributes extends CommonDeviceAttributes, IdentifiableDeviceAttributes, JoinableDeviceAttributes {
-    batteryPercentage: number,
-    waterLeakDetected: boolean
-}
-
-export interface SwitchAttributes extends CommonDeviceAttributes, IdentifiableDeviceAttributes, JoinableDeviceAttributes, OtaUpdatableDeviceAttributes {
-    isOn: boolean
-    startupOnOff: 'startOn' | 'startPrevious' | 'startToggle'
-    identifyStarted: string
-    identifyPeriod: number
-}
-
-export interface XMotionSensor extends XDevice {
-    type: 'sensor'
-    deviceType: 'motionSensor'
-    attributes: XMotionSensorAttributes
-    isHidden: boolean
-}
-
-export interface XMotionSensorAttributes extends LegacyMotionSensorAttributes {
-    isDetected: boolean,
-    motionDetectedDelay?: number
-}
+// dirigera >= 2 only exposes device types from the package root (deep imports are blocked by
+// its `exports` map) and ships types for every device we support. The attribute types are derived here.
+export type XDevice = Device;
+export type CommonDeviceAttributes = Device['attributes'];
+export type LightAttributes = Light['attributes'];
+export type BlindsAttributes = Blinds['attributes'];
+export type OpenCloseSensorAttributes = OpenCloseSensor['attributes'];
+export type OutletAttributes = Outlet['attributes'];
+export type EnvironmentSensorAttributes = EnvironmentSensor['attributes'];
+export type WaterSensorAttributes = WaterSensor['attributes'];
+export type XMotionSensorAttributes = MotionSensor['attributes'];
+export type { WaterSensor, MotionSensor };
+export type SwitchAttributes = Outlet['attributes'] | Light['attributes'];

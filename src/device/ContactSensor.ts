@@ -1,5 +1,6 @@
 import { Device } from 'dirigera';
-import { OpenCloseSensor, OpenCloseSensorAttributes } from 'dirigera/dist/src/types/device/OpenCloseSensor.js';
+import { OpenCloseSensor } from 'dirigera';
+import { OpenCloseSensorAttributes } from '../dirigera.js';
 import { PlatformAccessory, Service } from 'homebridge';
 import { isBoolean, isNumber } from '../common.js';
 import { DirigeraHub } from '../DirigeraHub.js';

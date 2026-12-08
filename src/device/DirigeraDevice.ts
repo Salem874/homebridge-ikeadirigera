@@ -4,7 +4,7 @@ import { DirigeraHub } from '../DirigeraHub.js';
 import { PlatformAccessory, Service } from 'homebridge';
 import { Device } from 'dirigera';
 import { ILogger } from '../Logger.js';
-import { CommonDeviceAttributes } from 'dirigera/dist/src/types/device/Device.js';
+import { CommonDeviceAttributes } from '../dirigera.js';
 
 const COMMUNICATION_FAILURE = -70402;
 
@@ -29,19 +29,26 @@ export abstract class DirigeraDevice<Attrs extends CommonDeviceAttributes = Comm
         this._available = device.isReachable !== false;
         this.service.setPrimaryService(true);
         this.service.setCharacteristic(platform.Characteristic.Name, accessory.displayName);
-        this.service.addOptionalCharacteristic(platform.Characteristic.StatusActive);
-        let status = this.service.getCharacteristic(platform.Characteristic.StatusActive);
-        if (!status) {
-            status = this.service.addCharacteristic(platform.Characteristic.StatusActive);
+        // StatusActive / StatusFault are only part of the HAP spec for sensor services. Other services
+        // (Lightbulb, Outlet, Switch, WindowCovering, Door) must not carry them.
+        const Characteristic = platform.Characteristic;
+        const Service = platform.Service;
+        const supportsStatus = [Service.ContactSensor, Service.MotionSensor, Service.LeakSensor, Service.AirQualitySensor]
+            .some(type => type.UUID === this.service.UUID);
+        if (supportsStatus) {
+            this.service.getCharacteristic(Characteristic.StatusActive)
+                .setValue(this.available)
+                .onGet(() => this.available);
+            this.service.getCharacteristic(Characteristic.StatusFault)
+                .setValue(this.statusFault)
+                .onGet(() => this.statusFault);
+        } else {
+            for (const characteristic of [Characteristic.StatusActive, Characteristic.StatusFault]) {
+                if (this.service.testCharacteristic(characteristic)) {
+                    this.service.removeCharacteristic(this.service.getCharacteristic(characteristic));
+                }
+            }
         }
-        status.setValue(this.available).onGet(() => this.available);
-
-        this.service.addOptionalCharacteristic(platform.Characteristic.StatusFault);
-        let statusFault = this.service.getCharacteristic(platform.Characteristic.StatusFault);
-        if (!statusFault) {
-            statusFault = this.service.addCharacteristic(platform.Characteristic.StatusFault);
-        }
-        statusFault.setValue(this.statusFault).onGet(() => this.statusFault);
     }
 
     abstract update(attributes: Attrs);
@@ -76,8 +83,12 @@ export abstract class DirigeraDevice<Attrs extends CommonDeviceAttributes = Comm
     }
 
     private refreshAvailabilityCharacteristics(available: boolean) {
-        this.service.getCharacteristic(this.platform.Characteristic.StatusActive).updateValue(available);
-        this.service.getCharacteristic(this.platform.Characteristic.StatusFault).updateValue(this.statusFault);
+        if (this.service.testCharacteristic(this.platform.Characteristic.StatusActive)) {
+            this.service.getCharacteristic(this.platform.Characteristic.StatusActive).updateValue(available);
+        }
+        if (this.service.testCharacteristic(this.platform.Characteristic.StatusFault)) {
+            this.service.getCharacteristic(this.platform.Characteristic.StatusFault).updateValue(this.statusFault);
+        }
         this.onAvailabilityChanged(available);
     }
 
@@ -88,7 +99,7 @@ export abstract class DirigeraDevice<Attrs extends CommonDeviceAttributes = Comm
 
     protected assertAvailable() {
         if (!this.available) {
-            throw COMMUNICATION_FAILURE;
+            throw new this.platform.api.hap.HapStatusError(COMMUNICATION_FAILURE);
         }
     }
 

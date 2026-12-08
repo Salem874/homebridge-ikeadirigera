@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file. See [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) for commit guidelines.
 
+## Unreleased
+
+### Features
+
+* declared Node.js 26 compatibility (tested with Homebridge 2.5.1 / Node 26.14) and added Node 26 to CI
+* upgraded to `dirigera` 2.x (fixes websocket events when multiple hubs are configured); dropped the `got` dependency
+* hubs that are offline at startup are retried with backoff and their cached accessories are kept
+* the custom UI now lists blinds, motion, leak and environment sensors, matching the runtime
+
+### Bug Fixes
+
+* accessories are no longer unregistered on transient hub/API errors; they are only removed after a successful device list
+* unhandled promise rejections in hub event handlers no longer risk restarting Homebridge
+* blinds position is no longer inverted twice; position state is now updated
+* white-spectrum bulbs no longer expose Hue/Saturation; brightness 0 maps to off
+* switching a light/outlet "as switch" removes the leftover service
+* StatusActive/StatusFault are only added to sensor services; unavailable errors use `HapStatusError`
+* removing a hub in the UI no longer mixes up device lists; runtime pairing was removed in favour of pairing via the UI
+
 ## [1.0.0](https://github.com/ZeliardM/homebridge-dirigera/compare/v0.3.0...v1.0.0) (2026-05-23)
 
 ### Features

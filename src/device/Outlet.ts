@@ -1,6 +1,7 @@
 import { Device } from 'dirigera';
-import { Outlet as _Outlet, OutletAttributes } from 'dirigera/dist/src/types/device/Outlet.js';
-import { PlatformAccessory } from 'homebridge';
+import { Outlet as _Outlet } from 'dirigera';
+import { OutletAttributes } from '../dirigera.js';
+import { PlatformAccessory, Service } from 'homebridge';
 import { isBoolean } from '../common.js';
 import { DirigeraHub } from '../DirigeraHub.js';
 import { DirigeraPlatform } from '../DirigeraPlatform.js';
@@ -11,9 +12,17 @@ export class Outlet extends DirigeraDevice<OutletAttributes> {
 
     static readonly create = async (platform: DirigeraPlatform, hub: DirigeraHub, accessory: PlatformAccessory, device: Device): Promise<DirigeraDevice> => {
         const asSwitch = hub.config.devices?.[device.id]?.asSwitch ?? false;
+        const removeService = (type: typeof Service.Outlet | typeof Service.Switch) => {
+            const service = accessory.getService(type);
+            if (service) {
+                accessory.removeService(service);
+            }
+        };
         if (asSwitch) {
+            removeService(platform.Service.Outlet);
             return Switch.create(platform, hub, accessory, device);
         }
+        removeService(platform.Service.Switch);
         return new Outlet(platform, hub, accessory, <_Outlet>device);
     };
 

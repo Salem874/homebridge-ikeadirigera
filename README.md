@@ -8,7 +8,7 @@ Homebridge platform plugin for IKEA DIRIGERA hubs.
 
 - Package name: `homebridge-dirigera`
 - Homebridge: `^1.6.0 || ^2.0.0`
-- Node.js: `^22.12.0 || ^24.0.0`
+- Node.js: `^22.12.0 || ^24.0.0 || ^26.0.0`
 
 ## Custom UI
 

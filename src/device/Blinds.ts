@@ -2,7 +2,7 @@ import { DirigeraHub } from '../DirigeraHub.js';
 import { PlatformAccessory, Service } from 'homebridge';
 import { Device } from 'dirigera';
 import { DirigeraPlatform } from '../DirigeraPlatform.js';
-import { BlindsAttributes } from 'dirigera/dist/src/types/device/Blinds.js';
+import { BlindsAttributes } from '../dirigera.js';
 import { isNumber } from '../common.js';
 import { DirigeraDevice } from './DirigeraDevice.js';
 
@@ -37,35 +37,60 @@ export class Blinds extends DirigeraDevice<BlindsAttributes> {
                 });
 
             this.service.getCharacteristic(platform.Characteristic.PositionState)
-                .setValue(device.attributes.blindsState === 'down' ? 0 : device.attributes.blindsState === 'up' ? 1 : 2)
-                .onGet(() => this.device.attributes.blindsState === 'down' ? 0 : this.device.attributes.blindsState === 'up' ? 1 : 2);
+                .setValue(this.positionState)
+                .onGet(() => this.positionState);
 
+            // device.attributes always holds the raw DIRIGERA values (0 = open, 100 = closed);
+            // they're only inverted at the HomeKit boundary (HomeKit: 100 = open).
             this.service.getCharacteristic(platform.Characteristic.TargetPosition)
-                .setValue(device.attributes.blindsTargetLevel as number)
+                .setValue(this.homeKitLevel(device.attributes.blindsTargetLevel))
+                .onGet(() => {
+                    this.assertAvailable();
+                    return this.homeKitLevel(this.device.attributes.blindsTargetLevel);
+                })
                 .onSet(async value => {
+                    this.assertAvailable();
                     const blindsTargetLevel = 100 - <number>value;
                     await hub.setDeviceAttributes(device.id, { blindsTargetLevel } as BlindsAttributes);
                     this.device.attributes.blindsTargetLevel = blindsTargetLevel;
                 });
 
             this.service.getCharacteristic(platform.Characteristic.CurrentPosition)
-                .setValue(100 - <number>device.attributes.blindsCurrentLevel)
-                .onGet(() => 100 - <number>this.device.attributes.blindsCurrentLevel);
+                .setValue(this.homeKitLevel(device.attributes.blindsCurrentLevel))
+                .onGet(() => {
+                    this.assertAvailable();
+                    return this.homeKitLevel(this.device.attributes.blindsCurrentLevel);
+                });
         }
     }
 
+    private homeKitLevel(level?: number) {
+        return isNumber(level) ? Math.min(100, Math.max(0, 100 - level)) : 0;
+    }
+
+    private get positionState() {
+        const C = this.platform.Characteristic.PositionState;
+        const state = this.device.attributes.blindsState;
+        return state === 'down' ? C.DECREASING : state === 'up' ? C.INCREASING : C.STOPPED;
+    }
+
     update(attributes: BlindsAttributes) {
+        const C = this.platform.Characteristic;
         if (isNumber(attributes.batteryPercentage) && this.battery) {
             this.device.attributes.batteryPercentage = attributes.batteryPercentage;
-            this.battery.updateCharacteristic(this.platform.Characteristic.BatteryLevel, this.device.attributes.batteryPercentage);
+            this.battery.updateCharacteristic(C.BatteryLevel, attributes.batteryPercentage);
         }
         if (isNumber(attributes.blindsTargetLevel)) {
-            this.device.attributes.blindsTargetLevel = 100 - <number>attributes.blindsTargetLevel;
-            this.service.updateCharacteristic(this.platform.Characteristic.TargetPosition, this.device.attributes.blindsTargetLevel);
+            this.device.attributes.blindsTargetLevel = attributes.blindsTargetLevel;
+            this.service.updateCharacteristic(C.TargetPosition, this.homeKitLevel(attributes.blindsTargetLevel));
         }
         if (isNumber(attributes.blindsCurrentLevel)) {
-            this.device.attributes.blindsCurrentLevel = 100 - <number>attributes.blindsCurrentLevel;
-            this.service.updateCharacteristic(this.platform.Characteristic.CurrentPosition, this.device.attributes.blindsCurrentLevel);
+            this.device.attributes.blindsCurrentLevel = attributes.blindsCurrentLevel;
+            this.service.updateCharacteristic(C.CurrentPosition, this.homeKitLevel(attributes.blindsCurrentLevel));
+        }
+        if (isBlindState(attributes.blindsState)) {
+            this.device.attributes.blindsState = attributes.blindsState;
+            this.service.updateCharacteristic(C.PositionState, this.positionState);
         }
     }
 

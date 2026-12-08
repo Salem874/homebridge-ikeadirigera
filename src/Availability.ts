@@ -17,7 +17,7 @@ export class Availability {
     }
 
     error() {
-        return this.error;
+        return this._error;
     }
 
     on(event: 'change', handler: (available: boolean, error?: string | Error) => void): Detachable {

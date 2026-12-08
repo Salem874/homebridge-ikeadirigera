@@ -11,7 +11,7 @@ export const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, m
 
 export const runAsync = <R = any>(fn: Function, options?: { done?: (result: any) => void, error?: (e: Error) => void}) => {
     (async () => {
-        fn();
+        return await fn();
     })().then(result => {
         options?.done?.(result);
     }).catch(error => {
