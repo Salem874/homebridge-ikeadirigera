@@ -15,6 +15,12 @@
 #    branches by .github/workflows/forward-port-security.yml.
 #
 # Auto-merge of green Dependabot PRs: .github/workflows/dependabot-auto-merge.yml
+# STANDING RULE (see CLAUDE.md): all dependency updates targeting a given branch are
+# combined into ONE pull request per ecosystem (npm, GitHub Actions) - separately for
+# version updates and security updates - to avoid PR merge races/conflicts (a lockfile
+# can only be updated by one PR at a time). GitHub does not allow a single group to span
+# ecosystems, so npm and Actions remain separate PRs. Never add per-package PRs.
+#
 # Docs: https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
 
 version: 2
@@ -27,13 +33,16 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
-      npm-minor-patch:
+      npm-all-version-updates:
         applies-to: version-updates
-        update-types: ["minor", "patch"]
+        patterns: ["*"]
+      npm-all-security-updates:
+        applies-to: security-updates
+        patterns: ["*"]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 7
     labels:
@@ -49,13 +58,16 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
-      npm-minor-patch:
+      npm-all-version-updates:
         applies-to: version-updates
-        update-types: ["minor", "patch"]
+        patterns: ["*"]
+      npm-all-security-updates:
+        applies-to: security-updates
+        patterns: ["*"]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 7
     labels:
@@ -71,13 +83,16 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
-      npm-minor-patch:
+      npm-all-version-updates:
         applies-to: version-updates
-        update-types: ["minor", "patch"]
+        patterns: ["*"]
+      npm-all-security-updates:
+        applies-to: security-updates
+        patterns: ["*"]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 7
     labels:
@@ -93,13 +108,16 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
-      npm-minor-patch:
+      npm-all-version-updates:
         applies-to: version-updates
-        update-types: ["minor", "patch"]
+        patterns: ["*"]
+      npm-all-security-updates:
+        applies-to: security-updates
+        patterns: ["*"]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 7
     labels:
@@ -116,13 +134,16 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
-      actions-all:
+      actions-all-version-updates:
         applies-to: version-updates
+        patterns: ["*"]
+      actions-all-security-updates:
+        applies-to: security-updates
         patterns: ["*"]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 7
     labels:
@@ -137,13 +158,16 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
-      actions-all:
+      actions-all-version-updates:
         applies-to: version-updates
+        patterns: ["*"]
+      actions-all-security-updates:
+        applies-to: security-updates
         patterns: ["*"]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 7
     labels:
@@ -158,13 +182,16 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
-      actions-all:
+      actions-all-version-updates:
         applies-to: version-updates
+        patterns: ["*"]
+      actions-all-security-updates:
+        applies-to: security-updates
         patterns: ["*"]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 7
     labels:
@@ -179,13 +206,16 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
-      actions-all:
+      actions-all-version-updates:
         applies-to: version-updates
+        patterns: ["*"]
+      actions-all-security-updates:
+        applies-to: security-updates
         patterns: ["*"]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 7
     labels:
