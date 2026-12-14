@@ -11,6 +11,11 @@ All notable changes to this project will be documented in this file. See [commit
 * hubs that are offline at startup are retried with backoff and their cached accessories are kept
 * the custom UI now lists blinds, motion, leak and environment sensors, matching the runtime
 
+### Security & CI
+
+* added Dependabot version updates for npm and GitHub Actions on alpha/beta/release-candidate/latest, auto-merge, security forward-port, CodeQL, dependency review, daily npm audit, OpenSSF Scorecard and SECURITY.md (see docs/SECURITY_AUTOMATION.md)
+* `npm audit fix` cleared all high/critical advisories in dev dependencies
+
 ### Bug Fixes
 
 * accessories are no longer unregistered on transient hub/API errors; they are only removed after a successful device list

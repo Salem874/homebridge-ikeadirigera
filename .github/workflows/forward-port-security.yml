@@ -1,0 +1,126 @@
+# Forward-port Dependabot security fixes to the channel branches
+# ==============================================================
+# GitHub opens Dependabot SECURITY update PRs only against the default branch
+# (`latest`) and offers no way to redirect them. When such a fix (or any PR labelled
+# `security` / `backport`) is merged into `latest`, this workflow cherry-picks it and
+# opens a PR against each of alpha, beta and release-candidate. Branches that don't
+# exist are skipped. A cherry-pick conflict opens a tracking issue instead.
+# Run it manually for any merged PR via workflow_dispatch -> pr_number.
+#
+# Optional secret BACKPORT_PAT (fine-grained: Contents + Pull requests read/write):
+# PRs created with GITHUB_TOKEN do not trigger CI. With the PAT set, CI (and so the
+# auto-merge gate) runs on the forward-port PRs. Forward-port PRs are authored by
+# github-actions[bot], so they are never auto-merged - they keep a human review.
+
+name: Forward-port security fixes
+
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [latest]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Merged PR number on latest to forward-port"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: forward-port-${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    name: Decide whether to forward-port
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.decide.outputs.go }}
+      pr: ${{ steps.decide.outputs.pr }}
+      sha: ${{ steps.decide.outputs.sha }}
+    steps:
+      - name: Evaluate qualification
+        id: decide
+        uses: actions/github-script@v8
+        with:
+          script: |
+            let pr;
+            if (context.eventName === 'workflow_dispatch') {
+              pr = (await github.rest.pulls.get({
+                owner: context.repo.owner, repo: context.repo.repo,
+                pull_number: Number(context.payload.inputs.pr_number),
+              })).data;
+            } else {
+              pr = context.payload.pull_request;
+            }
+            const merged = !!pr.merged_at || pr.merged === true;
+            const author = (pr.user && pr.user.login) || '';
+            const labels = (pr.labels || []).map(l => (l.name || l).toLowerCase());
+            const title = (pr.title || '').toLowerCase();
+            // Routine grouped version bumps already target every channel via
+            // dependabot.yml, so only forward fixes that are security-flavoured.
+            const isDependabot = author === 'dependabot[bot]' || author === 'app/dependabot';
+            const securityish = labels.includes('security') || labels.includes('backport') ||
+              /security|vulnerab|cve-|ghsa-/.test(title);
+            const qualifies = merged && (labels.includes('backport') || labels.includes('security') ||
+              (isDependabot && securityish));
+            core.info(`PR #${pr.number} merged=${merged} author=${author} labels=${labels} -> forward-port=${qualifies}`);
+            core.setOutput('go', qualifies ? 'true' : 'false');
+            core.setOutput('pr', String(pr.number));
+            core.setOutput('sha', pr.merge_commit_sha || '');
+
+  forward-port:
+    name: Forward-port to ${{ matrix.target }}
+    needs: qualify
+    if: needs.qualify.outputs.go == 'true' && needs.qualify.outputs.sha != ''
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [alpha, beta, release-candidate]
+    steps:
+      - name: Checkout (full history)
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.BACKPORT_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Cherry-pick and open PR
+        env:
+          GH_TOKEN: ${{ secrets.BACKPORT_PAT || secrets.GITHUB_TOKEN }}
+          TARGET: ${{ matrix.target }}
+          PR: ${{ needs.qualify.outputs.pr }}
+          SHA: ${{ needs.qualify.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git ls-remote --exit-code --heads origin "refs/heads/${TARGET}" >/dev/null 2>&1; then
+            echo "::notice title=Skipped::Branch '${TARGET}' does not exist yet."
+            exit 0
+          fi
+
+          git fetch origin "${TARGET}"
+          BRANCH="forward-port/${TARGET}/pr-${PR}"
+          git switch -c "${BRANCH}" "origin/${TARGET}"
+
+          if ! git cherry-pick -x "${SHA}"; then
+            git cherry-pick --abort || true
+            gh issue create \
+              --title "Manual forward-port needed: PR #${PR} to ${TARGET} (security fix)" \
+              --body "The automatic cherry-pick of #${PR} (commit \`${SHA}\`) onto \`${TARGET}\` conflicted. Please forward-port it manually." \
+              || true
+            exit 0
+          fi
+
+          git push origin "${BRANCH}"
+          gh pr create \
+            --base "${TARGET}" --head "${BRANCH}" \
+            --title "chore(security): forward-port #${PR} to ${TARGET}" \
+            --body "Automated forward-port of the security fix merged in #${PR} (commit \`${SHA}\`) onto \`${TARGET}\`. Opened by \`forward-port-security.yml\` because Dependabot security updates only target the default branch." \
+            || echo "::warning::gh pr create failed for ${TARGET} (a PR may already exist)."

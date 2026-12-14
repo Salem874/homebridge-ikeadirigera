@@ -1,0 +1,57 @@
+# Channel security audit
+# ======================
+# Dependabot SECURITY updates and alerts are raised against the default branch, so a
+# vulnerable dependency can sit unnoticed on alpha/beta/release-candidate. This weekly
+# job runs `npm audit` against EVERY channel branch on its own merits and fails (and
+# so notifies) when a high/critical advisory is present. Missing branches are skipped.
+# `npm audit --package-lock-only` reads the lockfile; nothing is installed.
+
+name: Security audit
+
+on:
+  schedule:
+    - cron: "43 5 * * *"
+  workflow_dispatch:
+  push:
+    branches: [latest, alpha, beta, release-candidate]
+    paths: [package.json, package-lock.json]
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: npm audit (${{ matrix.branch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [latest, alpha, beta, release-candidate]
+    steps:
+      - name: Check branch exists
+        id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/branches/${{ matrix.branch }}" >/dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Branch ${{ matrix.branch }} does not exist - skipping."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: steps.exists.outputs.found == 'true'
+        with:
+          ref: ${{ matrix.branch }}
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
+        if: steps.exists.outputs.found == 'true'
+        with:
+          node-version: 24.x
+      - name: npm audit (high and critical, incl. dev dependencies)
+        if: steps.exists.outputs.found == 'true'
+        run: npm audit --audit-level=high --package-lock-only
+      - name: npm audit signatures (provenance / registry signature check)
+        if: steps.exists.outputs.found == 'true'
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm audit signatures

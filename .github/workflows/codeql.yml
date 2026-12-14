@@ -1,0 +1,57 @@
+# CodeQL code scanning
+# ====================
+# Static security + quality analysis of the TypeScript/JavaScript sources and of the
+# GitHub Actions workflows themselves. Runs on every channel branch (latest, alpha,
+# beta, release-candidate), on pull requests into them, and weekly (new CodeQL
+# queries can flag old code). Results appear under Security > Code scanning.
+#
+# NOTE: this explicit workflow replaces GitHub's "Default setup" for CodeQL. If
+# Default setup is enabled in Settings > Advanced Security, switch it off (or
+# the two will conflict) - see docs/SECURITY_AUTOMATION.md.
+
+name: CodeQL
+
+on:
+  push:
+    branches: [latest, alpha, beta, release-candidate]
+  pull_request:
+    branches: [latest, alpha, beta, release-candidate]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@d4b3ca9fa7f69d38bfcd667bdc45bc373d16277e # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-and-quality
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@d4b3ca9fa7f69d38bfcd667bdc45bc373d16277e # v4
+        with:
+          category: "/language:${{ matrix.language }}"
