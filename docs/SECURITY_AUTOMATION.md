@@ -102,3 +102,24 @@ Click **Watch > Custom** and tick *Security alerts*, or set it under your
   a human) while the daily audit flags any branch still vulnerable.
 - Known leftover: `npm audit` currently reports one moderate advisory in a dev-only
   transitive dependency (`glob` under `rimraf`); it does not fail the high-severity gate.
+
+## Triage notes (known / expected findings)
+
+- **`rejectUnauthorized: false` in `homebridge-ui/server.js`** (CodeQL
+  `js/disabling-certificate-validation`, likely flagged): the DIRIGERA hub serves a
+  self-signed certificate on the local network, so the pairing/device-list UI cannot
+  validate it against a public CA (the `dirigera` library does the same). It only talks
+  to the hub address the user typed in. Dismiss the alert in **Security > Code scanning**
+  with reason *Won't fix* and the comment above. A future improvement is pinning the
+  hub certificate fingerprint on first pairing.
+- **`glob` (moderate, dev-only, via `rimraf`)**: build tooling only, never shipped in the
+  published package; Dependabot will propose the fix when one is available.
+- The HTML built in `homebridge-ui/public/app.js` escapes every interpolated value with
+  `escapeHtml`; CodeQL DOM-XSS alerts there should be reviewed individually.
+
+## Status when the 30-day GitHub Advanced Security trial was enabled (2026-12-14)
+
+Verified by API: secret scanning and push protection **enabled**; Dependabot alerts and
+Dependabot security updates **disabled** (turn on under Settings > Advanced Security);
+CodeQL default setup **not configured** (correct - the workflow is used instead).
+CodeQL and Build workflows completed successfully on alpha, beta and release-candidate.
